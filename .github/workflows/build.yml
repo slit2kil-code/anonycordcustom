@@ -1,0 +1,67 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Locate Xcode project
+        id: project
+        shell: bash
+        run: |
+          PROJECT_PATH="$(find . -name 'Anonycord.xcodeproj' -print -quit)"
+          if [ -z "$PROJECT_PATH" ]; then
+            echo "::error::Could not find Anonycord.xcodeproj. Make sure the project files are uploaded."
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$PROJECT_PATH")"
+          echo "project_path=$PROJECT_PATH" >> "$GITHUB_OUTPUT"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project: $PROJECT_PATH"
+
+      - name: Show available schemes
+        run: xcodebuild -list -project "${{ steps.project.outputs.project_path }}"
+
+      - name: Build unsigned archive
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project "${{ steps.project.outputs.project_path }}" \
+            -scheme Anonycord \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Anonycord.xcarchive \
+            clean archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/Anonycord.xcarchive/Products/Applications/Anonycord.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Anonycord.app was not found in the archive."
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          /usr/bin/zip -qr Anonycord-unsigned.ipa Payload
+          test -s Anonycord-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anonycord-unsigned-ipa
+          path: Anonycord-unsigned.ipa
+          if-no-files-found: error
